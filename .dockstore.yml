@@ -5,3 +5,24 @@ workflows:
    primaryDescriptorPath: /workflows/theiaprok/wf_theiaprok_illumina_pe.wdl
    testParameterFiles:
     - /tests/inputs/empty.json
+   filters:
+     branches:
+      - tb-primer-clip
+     tags:
+      - v4.2.0-primerclip.*
+ - name: TBseq_Grubaugh_PE
+   subclass: WDL
+   primaryDescriptorPath: /workflows/tbseq/wf_tbseq_grubaugh_pe.wdl
+   filters:
+     branches:
+      - tb-primer-clip
+     tags:
+      - grubaugh-v*
+ - name: TB_Characterization_PE
+   subclass: WDL
+   primaryDescriptorPath: /workflows/tbseq/wf_tb_characterization_pe.wdl
+   filters:
+     branches:
+      - tb-primer-clip
+     tags:
+      - tbchar-v*

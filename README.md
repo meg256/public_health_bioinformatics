@@ -1,119 +1,169 @@
-# Public Health Bioinformatics (PHB)
+# Public Health Bioinformatics (PHB) - MASPHL TB fork
 
-The Public Health Bioinformatics Bioinformatics repository contains workflows for genomic characterization, submission preparation, and genomic epidemiology of pathogens of public health concern.
+A fork of [Theiagen Genomics' Public Health Bioinformatics repository](https://github.com/theiagen/public_health_bioinformatics),
+based on PHB v4.2.0, with three workflows added or modified for culture-free tiled-amplicon
+sequencing of *Mycobacterium tuberculosis*.
 
-## Introduction
+Everything else in this repository is unmodified PHB. Theiagen's documentation for the stock
+workflows is at <https://theiagen.github.io/public_health_bioinformatics/latest/>.
 
-**[Find the extensive documentation for this repository here](https://theiagen.github.io/public_health_bioinformatics/latest/)!**
+## Why this fork exists
 
-Support for running these workflows can be sought by raising a [GitHub issue](https://github.com/theiagen/public_health_bioinformatics/issues/new) or by contacting Theiagen at <support@theiagen.com>.
+We sequence *M. tuberculosis* directly from clinical specimens using the tiled-amplicon panel
+developed by the Grubaugh lab at Yale, which skips culture and so turns results around in days
+rather than weeks. Stock TheiaProk assumes shotgun WGS and has no concept of amplicon primers, so
+primer-derived bases end up in variant calls, and the assembly-based QC metrics do not mean much
+for partial-genome amplicon data.
 
-These workflows are written in [WDL](https://github.com/openwdl/wdl), a language for specifying data processing workflows with a human-readable and writeable syntax. They have been developed by [Theiagen Genomics](https://theiagen.com/) to primarily run on the [Terra.bio](https://terra.bio/) platform but can be run locally or on an HPC system at the command-line with Cromwell or miniWDL.
+The three workflows here address that, and let us compare our current pipeline against the one the
+panel was published with:
 
-## Purpose & Workflows
+1. A primer-clipping version of TheiaProk, so our existing TheiaProk outputs and reports stay valid
+   on amplicon data.
+2. A faithful re-implementation of the published Grubaugh lab analysis, as a reference point.
+3. A broader characterization workflow that runs several resistance and lineage callers side by
+   side, for method development and for deciding what we want to report.
 
-The PHB repository contains workflows for the characterization, genomic epidemiology, and sharing of pathogen genomes of public health concern. Workflows are available for viruses, bacteria, and fungi.
+## Added and modified workflows
 
-All workflows in the PHB repository end with `_PHB` in order to differentiate them from earlier versions and from the original tools they incorporate.
+All three register as separate Dockstore workflows from `.dockstore.yml`.
 
-Briefly, the main _genomic characterization_  workflows are split by pathogen type:
+### TheiaProk_Illumina_PE_PHB_PrimerClip
 
-1. **Viral** (**_TheiaCoV_** & **_TheiaViral_** workflows)
-2. **Bacterial** (**_TheiaProk_** workflows)
-3. **Fungal** (**_TheiaEuk_** workflows)
+`workflows/theiaprok/wf_theiaprok_illumina_pe.wdl`
 
-Many more workflows are available, and are documented in detail in the [Theiagen Public Resources Documentation](https://theiagen.github.io/public_health_bioinformatics/latest/).
+Stock TheiaProk_Illumina_PE with an optional coordinate-based primer-clipping step added to read
+QC. Supply `primer_bed` and `primer_clip_reference` and reads are aligned with BWA, clipped with
+`samtools ampliconclip --hard-clip --both-ends`, and converted back to FASTQ before assembly,
+TBProfiler and everything else downstream. Leave those inputs empty and the workflow behaves
+exactly like stock TheiaProk. Adds the `ampliconclip_stats` and `samtools_version_primer_clip`
+outputs.
 
-## On the Shoulder of Giants
+### TBseq_Grubaugh_PE
 
-The PHB repository would not be possible without its predecessors. We would like to acknowledge the following repositories, individuals, and contributors for their influence on the development of these workflows:
+`workflows/tbseq/wf_tbseq_grubaugh_pe.wdl`
 
-The PHB repository originated from collaborative work with Andrew Lang, PhD & his [Genomic Analysis WDL workflows](https://github.com/AndrewLangvt/genomic_analyses). The workflows and task development were influenced by The Broad's [Viral Pipes](https://github.com/broadinstitute/viral-pipelines) repository. The TheiaCoV workflows for viral genomic characterization were influenced by UPHL's [Cecret](https://github.com/UPHL-BioNGS/Cecret) & StaPH-B's Monroe (now deprecated) workflows. The TheiaProk workflows for bacterial genomic characterization were influenced by Robert Petit's [bactopia](https://github.com/bactopia/bactopia). Most importantly, the PHB user community drove the development of these workflows and we are grateful for their feedback and contributions.
+A re-implementation of the Grubaugh lab's own analysis for this panel, so we can compare our
+results against the published method on the same data.
 
-If you would like to provide feedback, please raise a [GitHub issue](https://github.com/theiagen/public_health_bioinformatics/issues/new).
+Steps, following `pipelines/alignment_calling` in their repository:
 
-### Contributing to the PHB workflows
+- BWA-MEM to H37Rv (NC_000962.3), no pre-trimming
+- `ivar trim -e` for primer clipping and quality trimming
+- `samtools coverage -q 60 -Q 13` for coverage, including mean MAPQ
+- `samtools mpileup` into `ivar consensus -t 0.2 -m 20` and `ivar variants -q 20 -t 0.2 -m 20`
+- `bcftools mpileup/call --ploidy 1`, filtered on `QUAL>10 & DP>10`
+- Mykrobe on raw reads
+- Snippy on raw reads, for Snippy_Tree
 
-We warmly welcome contributions to this repository! Our code style guide may be found [here](https://theiagen.github.io/public_health_bioinformatics/latest/contributing/code_contribution/) for convenience of formatting and our documentation style guide may be found [here](https://theiagen.github.io/public_health_bioinformatics/latest/contributing/doc_contribution/)
+Added on top of their pipeline: TBProfiler and tbp-parser run on the primer-clipped reads, so this
+workflow also produces our LIMS and laboratorian reports.
 
-You can expect a careful review of every PR and feedback as needed before merging, just like we do for PRs submitted by the Theiagen team. Our PR template can help prepare you for the review process. As always, reach out with any questions! We love recieving feedback and contributions from the community. When your PR is merged, we'll add your name to the contributors list below!
+Differences from their Snakemake worth knowing about: bcftools calls each sample separately rather
+than jointly; the BAM is sorted before `ivar trim`; the primer BED contig name is rewritten to match
+the reference; and per-amplicon and per-gene depth are re-implemented, because the `stats.smk` rules
+their Snakefile includes are not in the released repository.
 
-## Authorship & Responsibility
+### TB_Characterization_PE
 
-### Authorship
+`workflows/tbseq/wf_tb_characterization_pe.wdl`
 
-<!-- 
-A Public Service Announcement regarding calculating the contribution math:
+A wider characterization workflow that runs multiple callers on the same sample so their calls can
+be compared. Supply `primer_bed` for amplicon data, or leave it out for WGS.
 
-Andrew Hale added a .txt database file to docs/assets that artifically inflates his line 
-count by 55,316 lmao. This was not code and shouldn't be considered as such. Please subtract 
-55,316 from his line count when updating this list. Sage Wright subsequently deleted that .txt 
-database in a later commit, so also please subtract 55,316 from Sage Wright's line count as 
-well. please see index.md for the math
+- QC and trimming: fastp, then BWA-MEM, then iVar primer clipping if `primer_bed` is given
+- Coverage: genome, per-amplicon and per-gene depth and breadth
+- Resistance: TBProfiler with tbp-parser reports, Mykrobe, Dr. PRG, plus LoFreq minor variants and
+  Delly structural variants each annotated for resistance by TBProfiler
+- Lineage and typing: TBProfiler, Mykrobe, fastlin (including mixed-infection detection),
+  pathotypr (optional), SpoTyping and RD-Analyzer
+- IS6110 insertion sites with ISMapper (optional, off by default)
+- Consensus with iVar
+- A `tb_qc_status` PASS/WARN/FAIL call with reasons
+- Snippy, for Snippy_Tree
 
-okay thanks byee.
--->
+SpoTyping and RD-Analyzer default to on for WGS and off for amplicon data, because the DR repeat
+region is excluded from the panel and RD-Analyzer reads amplicon dropouts as deletions. Both can be
+forced on. Dr. PRG can report a gene as absent, and call resistance from that, when the gene is only
+partly covered by amplicons, so check `drprg_absent_genes` before acting on one of its calls.
 
-(Ordered by contribution [# of lines changed] as of 2026-05-06)
+## Set-level analysis
 
-- **Sage Wright** ([@sage-wright](https://github.com/sage-wright)) - Conceptualization, Software, Validation, Documentation, Supervision
-- **Inês Mendes** ([@cimendes](https://github.com/cimendes)) - Software, Validation, Documentation
-- **Curtis Kapsak** ([@kapsakcj](https://github.com/kapsakcj)) - Conceptualization, Software, Validation, Documentation
-- **Zachary Konkel** ([@xonq](https://github.com/xonq)) - Software, Validation, Documentation
-- **Theron James** ([@MrTheronJ](https://github.com/MrTheronJ)) - Software, Validation, Documentation
-- **Andrew Hale** ([@awh082834](https://github.com/awh082834)) - Software, Validation, Documentation
-- **Michal Babinski** ([@Michal-Babins](https://github.com/Michal-Babins)) - Software, Validation, Documentation
-- **Michelle Scribner** ([@michellescribner](https://github.com/michellescribner)) - Software, Validation, Documentation
-- **Kevin Libuit** ([@kevinlibuit](https://github.com/kevinlibuit)) - Conceptualization, Project Administration, Software, Validation, Supervision
-- **Andrew Lang** ([@AndrewLangVt](https://github.com/AndrewLangVt)) - Software, Supervision
-- **Kelsey Kropp** ([@kelseykropp](https://github.com/kelseykropp)) - Documentation
-- **Sushmita Sridhar** ([@ss43](https://github.com/ss43)) - Documentation
-- **Neha Mokashi** ([@nehavm456](https://github.com/nehavm456)) - Documentation
-- **Deborah Young** ([@theiadeb](https://github.com/theiadeb)) - Documentation
-- **Bruna Todani** ([@brunatodani](https://github.com/brunatodani)) - Documentation
-- **Joel Sevinsky** ([@sevinsky](https://github.com/sevinsky)) - Conceptualization, Project Administration, Supervision
+Both TB workflows output `snippy_variants_outdir_tarball`. Feed that to the stock
+**Snippy_Tree_PHB** workflow already in this repository for the alignment, tree and SNP distance
+matrix. Mask PE/PPE and repeat regions with `snippy_core_bed` so those regions do not inflate SNP
+distances.
 
-### External Contributors
+## Reference files
 
-We would like to gratefully acknowledge the following individuals from the public health community for their contributions to the PHB repository:
+These are not stored in the repository. Upload them to the workspace bucket and pass them as inputs.
 
-- **Frank Ambrosio** ([@frankambrosio3](https://github.com/frankambrosio3))*
-- **James Otieno** ([@jrotieno](https://github.com/jrotieno))*
-- **Robert Petit** ([@rpetit3](https://github.com/rpetit3))*
-- **Fraser Combe** ([@fraser-combe](https://github.com/fraser-combe))*
-- **Andrew Page** ([@andrewjpage](https://github.com/andrewjpage))*
-- **Emma Doughty** ([@emmadoughty](https://github.com/emmadoughty))*
-- **Nate Matteson** ([@watronfire](https://github.com/watronfire))
-- **Ash O'Farrel** ([@aofarrel](https://github.com/aofarrel))
-- **Sam Baird** ([@sam-baird](https://github.com/sam-baird))
-- **Holly Halstead** ([@HNHalstead](https://github.com/HNHalstead))
-- **Nicole Dagata** ([@nicoledagatatheiagen](https://github.com/nicoledagatatheiagen))*
-- **Emily Smith** ([@emily-smith1](https://github.com/emily-smith1))*
+| Input | File | Source |
+| --- | --- | --- |
+| `reference_genome`, `primer_clip_reference` | H37Rv NC_000962.3 FASTA | [YSPH_TBseq](https://github.com/cck42/YSPH_TBseq) `refs/TB.reference.fa` |
+| `primer_bed` | 5,128 primers | YSPH_TBseq `schemes/TB.primer.bed` |
+| `amplicon_bed` | 2,564 amplicon inserts | YSPH_TBseq `schemes/TB.insert.bed` |
+| `resistance_regions_bed` | WHO tier 1 and 2 gene BED | [tbp-parser](https://github.com/theiagen/tbp-parser) `tbdb.bed`, contig renamed to NC_000962.3 |
+| `snippy_core_bed` | PE/PPE, repeat and phage mask | [MAGMA](https://github.com/TORCH-Consortium/MAGMA) `UVP_List_of_Excluded_loci.list`, converted to BED |
+| `fastlin_barcodes` | MTBC_barcodes_v3.tsv | [barcodes-fastlin](https://github.com/rderelle/barcodes-fastlin) |
+| `drprg_index` | mtb-20230308.tar.gz | [drprg-index](https://github.com/mbhall88/drprg-index) |
+| `ismapper_is_query_fasta`, `ismapper_reference_genbank` | IS6110 query, H37Rv GenBank | MAGMA `resources/` |
+| `pathotypr_markers`, `pathotypr_reference` | marker panel and its reference | [Zenodo](https://doi.org/10.5281/zenodo.19210043) |
 
-\* Former member of Theiagen
+`reference_gff` is optional and best left empty. iVar's amino-acid annotation is very slow on a
+whole-genome pileup, the Grubaugh pipeline does not use it, and TBProfiler, Mykrobe and tbp-parser
+already report amino-acid changes for the resistance genes.
 
-### Maintaining PHB Pipelines
+tbp-parser runs in WGS mode by default in both TB workflows. Its tNGS mode is built for targeted
+panels, and this scheme tiles the whole genome. Amplicon dropouts make tbp-parser's default
+requirement of 100 percent gene breadth strict, so `tbp_parser_min_percent_coverage = 0.9` is often
+a better fit.
 
-Theiagen Genomics has committed to maintaining these workflows for the forseeable future. These workflows are written using a standard workflow language (WDL) and uses Docker images based on the [StaPH-B Docker Builds](https://github.com/StaPH-B/docker-builds). New versions that include bug fixes and additional features are released on a quarterly bases, with urgent bug fixes released as needed. Each version is accompanied by detailed release notes to lower the barrier of pipeline upkeep from the public health community at large.
+## References
 
-### Point of Contact
+The amplicon panel and the pipeline that TBseq_Grubaugh_PE reproduces:
 
-If you have any questions or concerns, please raise a [GitHub issue](https://github.com/theiagen/public_health_bioinformatics/issues/new) or email Theiagen's general support at <support@theiagen.com>.
+- Kalinich CC, Gonzalez FL, Osmaston A, et al. A tiled amplicon protocol for culture-free
+  whole-genome sequencing of *Mycobacterium tuberculosis* from clinical specimens.
+  *Journal of Clinical Microbiology* 64(3), 2026. <https://doi.org/10.1128/jcm.01823-25>
+- Preprint: Tiled amplicon sequencing enables culture-free whole-genome sequencing of pathogenic
+  bacteria from clinical specimens. *bioRxiv*, 2024. <https://doi.org/10.1101/2024.12.19.629550>
+- Kalinich CC. Culture-free whole genome sequencing of *Mycobacterium tuberculosis* from clinical
+  specimens. Yale MD thesis, 2025. <https://elischolar.library.yale.edu/ymtdl/4325>
+- Code and primer schemes: <https://github.com/cck42/YSPH_TBseq>
+- Raw data: BioProject [PRJNA1280504](https://www.ncbi.nlm.nih.gov/bioproject/1280504)
 
-### Conflict of Interest
+Tools used by TB_Characterization_PE that are not part of stock PHB:
 
-The authors declare no conflict of interest.
+- TBProfiler: <https://github.com/jodyphelan/TBProfiler>
+- tbp-parser: <https://github.com/theiagen/tbp-parser>
+- Mykrobe: <https://github.com/Mykrobe-tools/mykrobe>
+- Dr. PRG: <https://github.com/mbhall88/drprg>
+- fastlin: <https://github.com/rderelle/fastlin>
+- pathotypr: <https://github.com/PathoGenOmics-Lab/pathotypr>
+- SpoTyping: <https://github.com/xiaeryu/SpoTyping-v2.0>
+- RD-Analyzer: <https://github.com/xiaeryu/RD-Analyzer>
+- LoFreq: <https://github.com/CSB5/lofreq>
+- Delly: <https://github.com/dellytools/delly>
+- ISMapper: <https://github.com/jhawkey/IS_mapper>
+- MAGMA, the source of the LoFreq, Delly, ISMapper, SpoTyping and RD-Analyzer settings and of the
+  sample QC thresholds: <https://github.com/TORCH-Consortium/MAGMA>
 
-## Citation
+## Credits
 
-Please cite this paper if publishing work using any workflows:
+PHB is developed and maintained by [Theiagen Genomics](https://theiagen.com/). Full authorship,
+contributor list and contribution guidelines are in the
+[upstream repository](https://github.com/theiagen/public_health_bioinformatics) and its
+[documentation](https://theiagen.github.io/public_health_bioinformatics/latest/). PHB uses Docker
+images from [StaPH-B Docker Builds](https://github.com/StaPH-B/docker-builds), and originated from
+collaborative work with Andrew Lang's [Genomic Analysis WDL workflows](https://github.com/AndrewLangvt/genomic_analyses).
 
-> Libuit, Kevin G., Emma L. Doughty, James R. Otieno, Frank Ambrosio, Curtis J. Kapsak, Emily A. Smith, Sage M. Wright, et al. 2023. "Accelerating Bioinformatics Implementation in Public Health." Microbial Genomics 9 (7). <https://doi.org/10.1099/mgen.0.001051>.
+Please cite PHB when publishing work that uses any of these workflows:
 
-Alternatively, please cite this paper if using the TheiaEuk workflow:
+> Libuit KG, Doughty EL, Otieno JR, Ambrosio F, Kapsak CJ, Smith EA, Wright SM, et al. Accelerating
+> bioinformatics implementation in public health. *Microbial Genomics* 9(7), 2023.
+> <https://doi.org/10.1099/mgen.0.001051>
 
-> Ambrosio, Frank, Michelle Scribner, Sage Wright, James Otieno, Emma Doughty, Andrew Gorzalski, Danielle Siao, et al. 2023. "TheiaEuk: A Species-Agnostic Bioinformatics Workflow for Fungal Genomic Characterization." Frontiers in Public Health 11. <https://doi.org/10.3389/fpubh.2023.1198213>.
-
-## About Theiagen
-
-Theiagen develops bioinformatics solutions for public health labs, and then trains and supports scientists to use these. If you would like to work with Theiagen, please [get in contact](https://theiagen.com/team-up-with-theiagen/).
+Questions about stock PHB workflows should go to Theiagen
+(<support@theiagen.com>, or a [GitHub issue](https://github.com/theiagen/public_health_bioinformatics/issues/new))
+rather than to this fork. Questions about the three workflows above belong here.
