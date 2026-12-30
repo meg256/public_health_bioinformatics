@@ -30,6 +30,8 @@ workflow tbseq_grubaugh_pe {
     File? reference_gff # not used by TB-seq; slow, leave empty unless needed
     Int min_depth = 10
     Float coverage_subsample_fraction = 1.0
+    # a sample below this has no usable data (a clean NTC sits near 0.001); skip the reports
+    Float min_pct_genome_for_reports = 1.0
     # TBProfiler + tbp-parser (internal TB reports)
     Boolean call_tbprofiler = true
     Boolean call_tbp_parser = true
@@ -64,6 +66,8 @@ workflow tbseq_grubaugh_pe {
       subsample_fraction = coverage_subsample_fraction,
       min_depth = min_depth
   }
+  Boolean has_data = tbseq_coverage.pct_genome_covered >= min_pct_genome_for_reports
+
   call ivar_cv_task.ivar_consensus_variants {
     input:
       trimmed_bam = ivar_trim.trimmed_bam,
@@ -99,7 +103,8 @@ workflow tbseq_grubaugh_pe {
         read2 = hardclip_reads.read2_clipped,
         samplename = samplename
     }
-    if (call_tbp_parser) {
+    # a negative control should not produce a susceptibility report
+    if (call_tbp_parser && has_data) {
       call tbp_parser_task.tbp_parser {
         input:
           samplename = samplename,
@@ -129,8 +134,11 @@ workflow tbseq_grubaugh_pe {
     input:
   }
   output {
-    String tbseq_grubaugh_version = version_capture.phb_version
+    # version_capture reports the PHB base the fork sits on, not this workflow's tag
+    String tbseq_grubaugh_version = "grubaugh-v1.0.1"
+    String tbseq_grubaugh_phb_base = version_capture.phb_version
     String tbseq_grubaugh_analysis_date = version_capture.date
+    Boolean tbseq_sufficient_data = has_data
     # alignment / read QC (raw reads)
     File tbseq_aligned_bam = tbseq_align.aligned_bam
     File tbseq_aligned_bai = tbseq_align.aligned_bai

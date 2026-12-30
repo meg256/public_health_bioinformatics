@@ -44,7 +44,10 @@ workflow tb_characterization_pe {
     File? ismapper_reference_genbank # MAGMA NC-000962-3-H37Rv.gb
     # switches
     Boolean call_tbp_parser = true
-    Boolean call_lofreq = true
+    # LoFreq is off by default. Genome-wide at amplicon depths it reports hundreds of
+    # low-frequency calls that no other caller corroborates, so it also needs
+    # resistance_regions_bed to run at all.
+    Boolean call_lofreq = false
     Boolean call_delly = true
     # default on for WGS, off for amplicon data: SpoTyping needs the DR repeat and RD-Analyzer
     # reads amplicon gaps as deletions
@@ -55,6 +58,9 @@ workflow tb_characterization_pe {
     # thresholds
     Int min_depth = 10
     Float qc_min_pct_genome_covered = 90
+    # a sample below this has no usable data (a clean NTC sits near 0.001); skip the
+    # tools that cannot handle an empty BAM, and the reports
+    Float min_pct_genome_for_reports = 1.0
     # tbp-parser
     File? tbp_parser_coverage_bed
     Boolean tbp_parser_tngs_data = false # tNGS mode is for targeted panels, not whole-genome tiling
@@ -106,6 +112,8 @@ workflow tb_characterization_pe {
       gene_bed = resistance_regions_bed,
       min_depth = min_depth
   }
+  Boolean has_data = tbseq_coverage.pct_genome_covered >= min_pct_genome_for_reports
+
   call ivar_cv_task.ivar_consensus_variants {
     input:
       trimmed_bam = analysis_bam,
@@ -127,7 +135,8 @@ workflow tb_characterization_pe {
       tbprofiler_json = tbprofiler.tbprofiler_output_json,
       samplename = samplename
   }
-  if (call_tbp_parser) {
+  # a negative control should not produce a susceptibility report
+  if (call_tbp_parser && has_data) {
     call tbp_parser_task.tbp_parser {
       input:
         samplename = samplename,
@@ -190,8 +199,9 @@ workflow tb_characterization_pe {
         samplename = samplename
     }
   }
-  # minor variants (heteroresistance) and structural variants, annotated with TBProfiler
-  if (call_lofreq) {
+  # minor variants (heteroresistance) and structural variants, annotated with TBProfiler.
+  # Both crash on a BAM with almost no reads, so they are gated on having data.
+  if (call_lofreq && has_data && defined(resistance_regions_bed)) {
     call lofreq_task.lofreq {
       input:
         bam = analysis_bam,
@@ -207,7 +217,7 @@ workflow tb_characterization_pe {
         suffix = "lofreq"
     }
   }
-  if (call_delly) {
+  if (call_delly && has_data) {
     call delly_task.delly {
       input:
         bam = analysis_bam,
@@ -256,8 +266,11 @@ workflow tb_characterization_pe {
     input:
   }
   output {
-    String tb_characterization_version = version_capture.phb_version
+    # version_capture reports the PHB base the fork sits on, not this workflow's tag
+    String tb_characterization_version = "tbchar-v1.0.1"
+    String tb_characterization_phb_base = version_capture.phb_version
     String tb_characterization_analysis_date = version_capture.date
+    Boolean tb_sufficient_data = has_data
     # QC
     String tb_qc_status = tb_qc_summary.tb_qc_status
     String tb_qc_reasons = tb_qc_summary.tb_qc_reasons
